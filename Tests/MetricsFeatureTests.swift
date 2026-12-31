@@ -257,6 +257,27 @@ enum MetricsFeatureTests {
             suite.expect(restored?[DiskMenuBarStyle.defaultsKey] as? String == style.rawValue,
                          "settings backup restores disk menu bar style \(style.rawValue)")
         }
+        for (key, fallback, choices): (String, String, [String]) in [
+            (DefaultsKey.menuBarBatteryStyle, "regular", BatteryMenuBarStyle.allCases.map(\.rawValue)),
+            (DefaultsKey.menuBarBatteryIcon, "standard", BatteryMenuBarIcon.allCases.map(\.rawValue)),
+        ] {
+            suite.expect(Defaults.registeredDefaults[key] as? String == fallback && choices.contains(fallback),
+                   "the menu bar battery keeps its original look until changed")
+            for choice in choices {
+                let backup = SettingsBackupSupport.payload(appVersion: "test") { $0 == key ? choice : nil }
+                suite.expect(SettingsBackupSupport.sanitizedSettings(from: backup)?[key] as? String == choice,
+                       "backup preserves the menu bar battery choice")
+            }
+        }
+        suite.expect(Defaults.registeredDefaults[DefaultsKey.menuBarBatteryColored] as? Bool == false
+               && SettingsBackupSupport.exportKeys().contains(DefaultsKey.menuBarBatteryColored),
+               "coloring the menu bar battery is opt-in and included in settings backups")
+        for language in AppLanguage.allCases {
+            let strings = BatteryMenuBarStrings.localized(language)
+            suite.expect(Set(BatteryMenuBarStyle.allCases.map(strings.title)).count == BatteryMenuBarStyle.allCases.count
+                   && Set(BatteryMenuBarIcon.allCases.map(strings.title)).count == BatteryMenuBarIcon.allCases.count,
+                   "every menu bar battery choice has its own name in \(language)")
+        }
         expectEqual(DiskMenuBarStyle.percent.value(for: diskDevice), "67%", "disk menu bar used percentage")
         expectEqual(DiskMenuBarStyle.percent.minimumValue, "100%", "percentage reserves percentage width")
         expectEqual(DiskMenuBarStyle.free.minimumValue, "1000 GB", "available space reserves numeric width")

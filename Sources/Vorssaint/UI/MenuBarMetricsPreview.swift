@@ -19,6 +19,9 @@ struct MenuBarMetricsPreview: View {
     @AppStorage(DiskMenuBarStyle.defaultsKey) private var diskStyle = DiskMenuBarStyle.percent
     @AppStorage(DefaultsKey.menuBarDiskActivity) private var diskActivity = false
     @AppStorage(DefaultsKey.menuBarBattery) private var battery = false
+    @AppStorage(BatteryMenuBarStyle.defaultsKey) private var batteryStyle = BatteryMenuBarStyle.regular
+    @AppStorage(BatteryMenuBarIcon.defaultsKey) private var batteryIcon = BatteryMenuBarIcon.standard
+    @AppStorage(DefaultsKey.menuBarBatteryColored) private var batteryColored = false
     @AppStorage(DefaultsKey.menuBarBatteryTime) private var batteryTime = false
     @AppStorage(DefaultsKey.menuBarPeripheralBattery) private var peripheralBattery = false
     @AppStorage(DefaultsKey.menuBarPower) private var power = false
@@ -55,6 +58,7 @@ struct MenuBarMetricsPreview: View {
         let _ = networkUploadFirst
         let _ = memoryStyle
         let _ = diskStyle
+        let _ = batteryStyle
         let _ = temperatureUnit
         let _ = networkSpeedUnit
         let _ = metricSpacing
@@ -202,19 +206,14 @@ struct MenuBarMetricsPreview: View {
                    height: style == .readable ? 22 : 20,
                    alignment: .center)
         case let .batteryBlock(percent, isCharging, externalConnected, warning, style):
-            HStack(spacing: style == .readable ? 5 : 4) {
-                Image(systemName: BatteryPowerSupport.menuBarSymbol(percent: percent,
-                                                                    isCharging: isCharging,
-                                                                    externalConnected: externalConnected))
-                    .font(.system(size: style == .readable ? 17 : 15.5, weight: .regular))
-                Text("\(max(0, min(100, percent)))%")
-                    .font(.system(size: style == .readable ? 13 : 12,
-                                  weight: .semibold,
-                                  design: .monospaced))
-                    .frame(minWidth: style == .readable ? 33 : 30, alignment: .leading)
-            }
-            .foregroundStyle(MenuBarRenderer.nsColor(for: warning).map { Color(nsColor: $0) } ?? .white)
-            .fixedSize(horizontal: true, vertical: true)
+            Image(nsImage: BatteryMenuBarDrawing.image(
+                percent: percent,
+                pluggedIn: BatteryPowerSupport.showsBolt(isCharging: isCharging, externalConnected: externalConnected),
+                warning: MenuBarRenderer.nsColor(for: warning),
+                look: BatteryMenuBarLook(style: batteryStyle, icon: batteryIcon, colored: batteryColored),
+                readable: style == .readable,
+                color: .white))
+                .accessibilityLabel("\(max(0, min(100, percent)))%")
         case let .dot(pressure):
             Circle()
                 .fill(dotColor(pressure))

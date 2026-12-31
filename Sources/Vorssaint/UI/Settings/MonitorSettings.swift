@@ -269,17 +269,17 @@ struct MonitorSettings: View {
     }
 }
 
-/// Values or bars, each drawn the way the menu bar would draw a CPU reading.
-private struct MenuBarStyleChoice: View {
-    let appearance: MenuBarMetricAppearance
+/// One look to pick, drawn the way the menu bar would draw it.
+private struct MenuBarSampleChoice<Sample: View>: View {
     let title: String
     let selected: Bool
     let action: () -> Void
+    @ViewBuilder let sample: Sample
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                mockup
+                sample
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
                     .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -300,6 +300,18 @@ private struct MenuBarStyleChoice: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Values or bars, each drawn the way the menu bar would draw a CPU reading.
+private struct MenuBarStyleChoice: View {
+    let appearance: MenuBarMetricAppearance
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        MenuBarSampleChoice(title: title, selected: selected, action: action) { mockup }
     }
 
     // The same proportions the real blocks use (MenuBarRenderer), reduced to
@@ -402,6 +414,7 @@ private struct MenuBarMetricTile: View {
     @AppStorage(DefaultsKey.menuBarMemoryStyle) private var memoryStyle = "percent"
     @AppStorage(DefaultsKey.menuBarNetworkUploadFirst) private var uploadFirst = false
     @AppStorage(DiskMenuBarStyle.defaultsKey) private var diskStyle = DiskMenuBarStyle.percent
+    @AppStorage(BatteryMenuBarStyle.defaultsKey) private var batteryStyle = BatteryMenuBarStyle.regular
 
     init(metric: MenuBarMetric) {
         self.metric = metric
@@ -426,6 +439,7 @@ private struct MenuBarMetricTile: View {
             case DiskMenuBarStyle.used: return l10n.s.diskMenuBarUsedSpace
             default: return l10n.s.diskMenuBarUsedPercentage
             }
+        case .battery: return BatteryMenuBarStrings.localized(l10n.language).title(batteryStyle)
         default: return ""
         }
     }
@@ -450,8 +464,66 @@ private struct MenuBarMetricTile: View {
                 Text(l10n.s.diskMenuBarUsedSpace).tag(DiskMenuBarStyle.used)
             }
             .pickerStyle(.menu))
+        case .battery:
+            return AnyView(MenuBarBatteryOptions())
         default:
             return nil
+        }
+    }
+}
+
+/// What the battery reading shows and how its icon is drawn.
+private struct MenuBarBatteryOptions: View {
+    @ObservedObject private var l10n = L10n.shared
+    @AppStorage(BatteryMenuBarStyle.defaultsKey) private var style = BatteryMenuBarStyle.regular
+    @AppStorage(BatteryMenuBarIcon.defaultsKey) private var icon = BatteryMenuBarIcon.standard
+    @AppStorage(DefaultsKey.menuBarBatteryColored) private var colored = false
+    @AppStorage(DefaultsKey.menuBarMetricAppearance) private var appearance = "values"
+    @AppStorage(DefaultsKey.menuBarCombineTemperatures) private var combineTemperatures = true
+    @AppStorage(DefaultsKey.menuBarBatteryTemperature) private var temperatureShown = false
+
+    /// Joined with its temperature, the charge is plain text and none of these
+    /// choices would change it.
+    private var joinsTemperature: Bool {
+        combineTemperatures && temperatureShown
+            && Defaults.sanitizedMenuBarMetricAppearance(appearance) == MenuBarMetricAppearance.values.rawValue
+    }
+
+    var body: some View {
+        let strings = BatteryMenuBarStrings.localized(l10n.language)
+        VStack(alignment: .leading, spacing: 10) {
+            Group {
+                // Named by the heading above; its label would leave the menu
+                // too narrow to read in several languages.
+                Picker(strings.display, selection: $style) {
+                    ForEach(BatteryMenuBarStyle.allCases, id: \.self) { Text(strings.title($0)).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                if style.showsIcon {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                        ForEach(BatteryMenuBarIcon.allCases, id: \.self) { choice in
+                            MenuBarSampleChoice(title: strings.title(choice), selected: icon == choice) {
+                                icon = choice
+                            } sample: {
+                                Image(nsImage: BatteryMenuBarDrawing.image(
+                                    percent: 60, pluggedIn: false,
+                                    look: BatteryMenuBarLook(style: .iconOnly, icon: choice, colored: colored),
+                                    readable: false, color: .white))
+                            }
+                        }
+                    }
+                    MonitorTokenOption(symbol: "paintpalette", title: strings.colored, isOn: $colored)
+                        .foregroundStyle(joinsTemperature ? .secondary : .primary)
+                }
+            }
+            .disabled(joinsTemperature)
+            if joinsTemperature {
+                Text(String(format: strings.combinedFormat, l10n.s.monitorCombineTemperatures))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

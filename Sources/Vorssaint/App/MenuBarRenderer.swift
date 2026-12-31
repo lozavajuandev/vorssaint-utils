@@ -517,11 +517,7 @@ enum MenuBarRenderer {
                                                     pressure: nil,
                                                     warning: batteryWarning(for: snapshot.power))])
                     } else if let chargePercent = enabled.contains(.battery) ? snapshot.power?.chargePercent : nil {
-                        groups.append([.batteryBlock(percent: chargePercent,
-                                                     isCharging: snapshot.power?.isCharging ?? false,
-                                                     externalConnected: snapshot.power?.externalConnected ?? false,
-                                                     warning: batteryWarning(for: snapshot.power),
-                                                     style: style)])
+                        groups.append([batterySegment(percent: chargePercent, power: snapshot.power, style: style)])
                     } else if let temperature {
                         groups.append([.metricBlock(label: temperatureLabel("BAT"),
                                                     value: temperature,
@@ -542,11 +538,7 @@ enum MenuBarRenderer {
                     break
                 }
                 if let charge = snapshot.power?.chargePercent {
-                    groups.append([.batteryBlock(percent: charge,
-                                                 isCharging: snapshot.power?.isCharging ?? false,
-                                                 externalConnected: snapshot.power?.externalConnected ?? false,
-                                                 warning: batteryWarning(for: snapshot.power),
-                                                 style: style)])
+                    groups.append([batterySegment(percent: charge, power: snapshot.power, style: style)])
                 }
             case .batteryTime:
                 if let power = snapshot.power,
@@ -1091,59 +1083,42 @@ enum MenuBarRenderer {
                                           warning: BatteryWarning,
                                           style: MenuBarBlockStyle) -> NSImage {
         let clampedPercent = max(0, min(100, percent))
-        let cacheKey = "battery|\(clampedPercent)|\(isCharging)|\(externalConnected)|\(warning)|\(style)" as NSString
+        let look = BatteryMenuBarLook.current(in: UserDefaults.standard)
+        let cacheKey = "battery|\(clampedPercent)|\(isCharging)|\(externalConnected)|\(warning)|\(style)|\(look.cacheKey)" as NSString
         if let cached = blockImageCache.object(forKey: cacheKey) { return cached }
 
-        let symbolName = BatteryPowerSupport.menuBarSymbol(percent: percent,
-                                                           isCharging: isCharging,
-                                                           externalConnected: externalConnected)
-        let warningColor = nsColor(for: warning)
-        let symbolPointSize: CGFloat = style == .readable ? 17.0 : 15.5
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: style == .readable ? 13.0 : 12.0,
-                                                         weight: .semibold)
-        let value = "\(clampedPercent)%"
-        let sizingValueAttrs: [NSAttributedString.Key: Any] = [.font: valueFont]
-        let valueSize = (value as NSString).size(withAttributes: sizingValueAttrs)
-        let reservedValueSize = max(valueSize.width, ("100%" as NSString).size(withAttributes: sizingValueAttrs).width)
-        let symbolWidth: CGFloat = style == .readable ? 20 : 18
-        let gap: CGFloat = style == .readable ? 5 : 4
-        let height: CGFloat = style == .readable ? 22 : 20
-        let imageSize = NSSize(width: ceil(symbolWidth + gap + reservedValueSize), height: height)
-        let image = NSImage(size: imageSize, flipped: false) { rect in
-            NSColor.clear.setFill()
-            rect.fill()
-            let symbolConfig = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [warningColor ?? .labelColor]))
-            if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-                .withSymbolConfiguration(symbolConfig) {
-                let symbolSize = symbol.size
-                // draw(in:) stretches the image to exactly fill the rect, so
-                // clamping only the width while leaving height at
-                // the symbol's full natural size squished wide glyphs like
-                // the battery icon. Scale both dimensions together to keep
-                // the glyph's own proportions.
-                let scale = min(symbolWidth / symbolSize.width, 1)
-                let drawSize = NSSize(width: symbolSize.width * scale, height: symbolSize.height * scale)
-                let symbolRect = NSRect(x: 0,
-                                        y: (height - drawSize.height) / 2,
-                                        width: drawSize.width,
-                                        height: drawSize.height)
-                symbol.draw(in: symbolRect)
-            }
-            var valueAttrs = dynamicTextAttributes(font: valueFont)
-            if let warningColor { valueAttrs[.foregroundColor] = warningColor }
-            let valueY = (height - valueSize.height) / 2
-            (value as NSString).draw(at: NSPoint(x: symbolWidth + gap, y: valueY),
-                                     withAttributes: valueAttrs)
-            return true
-        }
-        image.isTemplate = false
+        let image = BatteryMenuBarDrawing.image(
+            percent: clampedPercent,
+            pluggedIn: BatteryPowerSupport.showsBolt(isCharging: isCharging, externalConnected: externalConnected),
+            warning: nsColor(for: warning),
+            look: look,
+            readable: style == .readable)
         blockImageCache.setObject(image, forKey: cacheKey, cost: blockImageCost(image))
         return image
     }
 
     private static func dynamicTextAttributes(font: NSFont) -> [NSAttributedString.Key: Any] {
         [.font: font, .foregroundColor: NSColor.labelColor]
+    }
+
+    /// The charge on its own: next to its icon, or as text like the other
+    /// readings when the icon is left out.
+    private static func batterySegment(percent: Int,
+                                       power: PowerReading?,
+                                       style: MenuBarBlockStyle) -> MenuBarSegment {
+        guard BatteryMenuBarStyle.current(in: UserDefaults.standard).showsIcon else {
+            return .metricBlock(label: "BAT",
+                                value: "\(max(0, min(100, percent)))%",
+                                minimumValue: "100%",
+                                style: style,
+                                pressure: nil,
+                                warning: batteryWarning(for: power))
+        }
+        return .batteryBlock(percent: percent,
+                             isCharging: power?.isCharging ?? false,
+                             externalConnected: power?.externalConnected ?? false,
+                             warning: batteryWarning(for: power),
+                             style: style)
     }
 
     /// The island's low battery warning, which the menu bar reading shares.

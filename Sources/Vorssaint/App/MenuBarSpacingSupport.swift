@@ -83,6 +83,14 @@ enum MenuBarUsageBarSupport {
         }
     }
 
+    /// Charge reads the other way round from usage: a low battery raises the
+    /// level. The panel's battery uses the same cutoffs.
+    static func batteryLevel(forPercent percent: Int) -> Level {
+        if percent < 20 { return .critical }
+        if percent < 40 { return .elevated }
+        return .normal
+    }
+
     static func currentLevel(for fraction: Double,
                              defaults: UserDefaults = .standard) -> Level {
         level(for: fraction,

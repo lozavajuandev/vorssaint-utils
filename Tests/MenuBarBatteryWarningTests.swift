@@ -62,6 +62,7 @@ enum MenuBarBatteryWarningTests {
         segmentContracts(suite, defaults: defaults)
         imageContracts(suite, defaults: defaults)
         titleContracts(suite, defaults: defaults)
+        lookContracts(suite, defaults: defaults)
     }
 
     private static func snapshot(_ percent: Int? = 10, temperature: Double? = 35, plugged: Bool = false) -> SystemSnapshot {
@@ -213,27 +214,142 @@ enum MenuBarBatteryWarningTests {
                      "a regenerated image after cache eviction must replace the old image")
     }
 
-    /// Force the actual NSImage drawing closure into a bitmap and inspect its
-    /// pixels. This proves image color, not the appearance of a live status item.
+    /// What the battery reading shows, how its icon is drawn and its color.
+    private static func lookContracts(_ suite: TestSuite, defaults: UserDefaults) {
+        func choose(_ style: BatteryMenuBarStyle, _ icon: BatteryMenuBarIcon = .standard, colored: Bool = false) {
+            defaults.set(style.rawValue, forKey: DefaultsKey.menuBarBatteryStyle)
+            defaults.set(icon.rawValue, forKey: DefaultsKey.menuBarBatteryIcon)
+            defaults.set(colored, forKey: DefaultsKey.menuBarBatteryColored)
+        }
+        func image(_ percent: Int, plugged: Bool = false) -> NSImage {
+            let title = Renderer.attributed(for: snapshot(percent, plugged: plugged), metrics: [.battery])
+            return (title.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)?.image ?? NSImage()
+        }
+        defaults.set(false, forKey: DefaultsKey.notchLowBatteryTint)
+        for style in [MenuBarBlockStyle.readable, .dense] {
+            Renderer.style = style
+            for key in [DefaultsKey.menuBarBatteryStyle, DefaultsKey.menuBarBatteryIcon, DefaultsKey.menuBarBatteryColored] {
+                defaults.removeObject(forKey: key)
+            }
+            let original = image(60)
+            choose(.regular)
+            suite.expect(image(60) === original, "nothing stored reads as the standard icon and percentage, without color")
+            defaults.set("unknown", forKey: DefaultsKey.menuBarBatteryStyle)
+            defaults.set("unknown", forKey: DefaultsKey.menuBarBatteryIcon)
+            suite.expect(image(60) === original, "a look this version does not know falls back to the original one")
+
+            choose(.percentOnly)
+            let segments = Renderer.blockSegments(for: snapshot(60), metrics: [.battery], style: style)
+            if case let .metricBlock(label, value, minimum, _, pressure, _)? = segments.first {
+                suite.expect(segments.count == 1 && label == "BAT" && value == "60%" && minimum == "100%" && pressure == nil,
+                             "the percentage on its own is labeled like the other readings and reserves its width")
+            } else { suite.expect(false, "the percentage on its own leaves the icon out") }
+
+            for icon in BatteryMenuBarIcon.allCases {
+                // Colored, the level is the only green in the image.
+                choose(.regular, icon, colored: true)
+                let regular = image(60)
+                let level = matchingColumns(regular, color: .systemGreen)
+                suite.expect(regular !== original && regular.size == image(5).size && regular.size == image(100).size,
+                             "\(icon) keeps its size as the charge changes")
+                choose(.percentFirst, icon, colored: true)
+                let swapped = image(60)
+                let swappedLevel = matchingColumns(swapped, color: .systemGreen)
+                suite.expect(swapped.size == regular.size && level.count > 0 && swappedLevel.count == level.count
+                             && level.max()! < swappedLevel.min()!,
+                             "\(icon) moves whole to the other side of the percentage")
+                choose(.iconOnly, icon, colored: true)
+                let alone = image(60)
+                suite.expect(alone.size.width < regular.size.width / 2 + 2 && alone.size.height == regular.size.height
+                             && matchingPixels(alone, color: .systemGreen) == level.count,
+                             "\(icon) can stand alone, and only its level takes the color")
+
+                for (percent, plugged, color): (Int, Bool, NSColor) in [
+                    (19, false, .systemRed), (20, false, .systemYellow), (39, false, .systemYellow),
+                    (40, false, .systemGreen), (19, true, .systemGreen),
+                ] {
+                    let colors: [NSColor] = [.systemRed, .systemYellow, .systemGreen]
+                    let drawn = image(percent, plugged: plugged)
+                    suite.expect(colors.filter { matchingPixels(drawn, color: $0) > 0 } == [color],
+                                 "\(icon) at \(percent)% takes one color, by its charge or its external power")
+                }
+                let fills = [0, 45, 50, 100].map { matchingPixels(image($0), color: .systemGreen) }
+                if icon == .standard {
+                    suite.expect(fills[1] == fills[2] && fills[2] < fills[3], "the system symbol moves in steps")
+                } else {
+                    suite.expect(fills[0] == 0 && 0 < fills[1] && fills[1] < fills[2] && fills[2] < fills[3],
+                                 "\(icon) follows the charge between the system symbol's steps")
+                }
+
+                choose(.iconOnly, icon)
+                for percent in [0, 50, 100] {
+                    suite.expect(differingPixels(image(percent), image(percent, plugged: true)) > 25,
+                                 "\(icon) at \(percent)% shows its bolt on external power")
+                }
+
+                choose(.regular, icon, colored: true)
+                defaults.set(true, forKey: DefaultsKey.notchLowBatteryTint)
+                let warned = image(15)
+                suite.expect(matchingPixels(warned, color: .systemRed) == 0
+                             && matchingColumns(warned, color: .systemOrange).max() ?? 0 > Int(alone.size.width * 2),
+                             "a low battery warning takes over \(icon) and its percentage")
+                defaults.set(false, forKey: DefaultsKey.notchLowBatteryTint)
+                suite.expect(image(60) === regular, "returning to a look reuses its image")
+            }
+        }
+        choose(.iconOnly, .ring, colored: true)
+        if case let .metricBlock(_, value, _, _, _, _)? = Renderer.blockSegments(
+            for: snapshot(60), metrics: [.battery, .batteryTemperature], style: .dense).first {
+            suite.expect(value == "60% 35°", "joined with its temperature the charge stays text in every look")
+        } else { suite.expect(false, "charge and temperature remain one metric block in every look") }
+    }
+
     private static func matchingPixels(_ image: NSImage, color: NSColor) -> Int {
-        var matches = 0
+        matchingColumns(image, color: color).count
+    }
+
+    private static func bitmap(_ image: NSImage) -> NSBitmapImageRep {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                      pixelsWide: Int(ceil(image.size.width * 2)), pixelsHigh: Int(ceil(image.size.height * 2)),
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        bitmap.size = image.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(origin: .zero, size: image.size), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap
+    }
+
+    /// Pixels that one image paints and the other leaves mostly empty.
+    private static func differingPixels(_ first: NSImage, _ second: NSImage) -> Int {
+        var differences = 0
         NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
-            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                           pixelsWide: Int(ceil(image.size.width * 2)), pixelsHigh: Int(ceil(image.size.height * 2)),
-                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                           colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-            bitmap.size = image.size
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            image.draw(in: NSRect(origin: .zero, size: image.size), from: .zero, operation: .copy, fraction: 1)
-            NSGraphicsContext.restoreGraphicsState()
+            let first = bitmap(first), second = bitmap(second)
+            for x in 0..<min(first.pixelsWide, second.pixelsWide) {
+                for y in 0..<min(first.pixelsHigh, second.pixelsHigh) {
+                    let alphas = [first, second].map { $0.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+                    if abs(alphas[0] - alphas[1]) > 0.3 { differences += 1 }
+                }
+            }
+        }
+        return differences
+    }
+
+    /// Force the actual NSImage drawing closure into a bitmap and find the
+    /// column of every pixel of that color. This proves image color, not the
+    /// appearance of a live status item.
+    private static func matchingColumns(_ image: NSImage, color: NSColor) -> [Int] {
+        var matches: [Int] = []
+        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
+            let bitmap = bitmap(image)
             guard let target = color.usingColorSpace(.deviceRGB) else { return }
             for x in 0..<bitmap.pixelsWide {
                 for y in 0..<bitmap.pixelsHigh {
                     guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), pixel.alphaComponent > 0.5 else { continue }
                     if abs(pixel.redComponent - target.redComponent) < 0.08
                         && abs(pixel.greenComponent - target.greenComponent) < 0.08
-                        && abs(pixel.blueComponent - target.blueComponent) < 0.08 { matches += 1 }
+                        && abs(pixel.blueComponent - target.blueComponent) < 0.08 { matches.append(x) }
                 }
             }
         }

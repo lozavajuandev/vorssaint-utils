@@ -226,6 +226,7 @@ enum SettingsFeatureTests {
             (Strings.enUS.globalHotkeySection, .general, [], [.keepAwake], false),
             (Strings.enUS.batteryDisableBelow, .energy, [], [.keepAwake], true),
             (alerts.battery, .monitor, [], [.monitorPower], true),
+            (BatteryMenuBarStrings.localized(.enUS).display, .monitor, [], [.monitorPower], true),
             (alerts.batteryThreshold, .monitor, [], [.monitorPower], true),
             (alerts.batteryTemperature, .monitor, [], [.monitorPower], true),
             // The CPU alert shares this name.
